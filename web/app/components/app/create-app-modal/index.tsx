@@ -20,6 +20,7 @@ import { useProviderContext } from '@/context/provider-context'
 import { ToastContext } from '@/app/components/base/toast'
 import type { AppMode } from '@/types/app'
 import { createApp } from '@/service/apps'
+import { upload } from '@/service/base'
 import Input from '@/app/components/base/input'
 import Textarea from '@/app/components/base/textarea'
 import AppIcon from '@/app/components/base/app-icon'
@@ -30,6 +31,18 @@ import { getRedirection } from '@/utils/app-redirection'
 import FullScreenModal from '@/app/components/base/fullscreen-modal'
 import useTheme from '@/hooks/use-theme'
 import { useDocLink } from '@/context/i18n'
+
+// Global cache for storing uploaded static image file IDs across modules
+declare global {
+  interface Window {
+    staticImageCache: Map<string, string>;
+  }
+}
+
+if (typeof window !== 'undefined' && !window.staticImageCache)
+  window.staticImageCache = new Map<string, string>()
+
+const staticImageCache = typeof window !== 'undefined' ? window.staticImageCache : new Map<string, string>()
 
 type CreateAppProps = {
   onSuccess: () => void
@@ -44,7 +57,7 @@ function CreateApp({ onClose, onSuccess, onCreateFromTemplate, defaultAppMode }:
   const { notify } = useContext(ToastContext)
 
   const [appMode, setAppMode] = useState<AppMode>(defaultAppMode || 'advanced-chat')
-  const [appIcon, setAppIcon] = useState<AppIconSelection>({ type: 'emoji', icon: '🤖', background: '#FFEAD5' })
+  const [appIcon, setAppIcon] = useState<AppIconSelection>({ type: 'image', fileId: '__STATIC_IMAGE_klink-logo.png', url: `${basePath}/logo/klink-icon.png` })
   const [showAppIconPicker, setShowAppIconPicker] = useState(false)
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
@@ -74,12 +87,57 @@ function CreateApp({ onClose, onSuccess, onCreateFromTemplate, defaultAppMode }:
       return
     isCreatingRef.current = true
     try {
+      let processedAppIcon = appIcon
+
+      // Check if this is a static image that needs to be uploaded
+      if (appIcon.type === 'image' && appIcon.fileId && appIcon.fileId.startsWith('__STATIC_IMAGE_')) {
+        // Create a cache key based on the image URL
+        const cacheKey = appIcon.url || `${basePath}/logo/klink-icon.png`
+
+        // Check if we already have the file ID in cache
+        let fileId = staticImageCache.get(cacheKey)
+
+        if (!fileId) {
+          // Fetch the static image and upload it to get a real file ID
+          const response = await fetch(cacheKey)
+          const blob = await response.blob()
+          const file = new File([blob], 'klink-icon.png', { type: blob.type || 'image/png' })
+
+          // Upload the file to get a real file ID
+          const uploadResult: { id: string } = await new Promise((resolve, reject) => {
+            const formData = new FormData()
+            formData.append('file', file)
+
+            upload({
+              xhr: new XMLHttpRequest(),
+              data: formData,
+            }).then((res: { id: string }) => {
+              // Cache the file ID for future use
+              staticImageCache.set(cacheKey, res.id)
+              resolve(res)
+            }).catch((error) => {
+              console.error('Failed to upload static image:', error)
+              reject(error)
+            })
+          })
+
+          fileId = uploadResult.id
+        }
+
+        // Update the icon with the cached or newly uploaded file ID
+        processedAppIcon = {
+          type: 'image',
+          fileId,
+          url: appIcon.url,
+        }
+      }
+
       const app = await createApp({
         name,
         description,
-        icon_type: appIcon.type,
-        icon: appIcon.type === 'emoji' ? appIcon.icon : appIcon.fileId,
-        icon_background: appIcon.type === 'emoji' ? appIcon.background : undefined,
+        icon_type: processedAppIcon.type,
+        icon: processedAppIcon.type === 'emoji' ? processedAppIcon.icon : processedAppIcon.fileId,
+        icon_background: processedAppIcon.type === 'emoji' ? processedAppIcon.background : undefined,
         mode: appMode,
       })
       notify({ type: 'success', message: t('app.newApp.appCreated') })

@@ -14,7 +14,7 @@ const sizes = [
   { size: 152, name: 'icon-152x152.png' },
 ];
 
-const inputPath = path.join(__dirname, '../public/icon.svg');
+const inputPath = path.join(__dirname, '../public/logo/logo-klink.svg');
 const outputDir = path.join(__dirname, '../public');
 
 // Generate icons
